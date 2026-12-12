@@ -101,6 +101,7 @@ const server = http.createServer((req, res) => {
         await cdp('Page.navigate', { url: `${base}/examples/pages/workflow-configured.html` });
         await until(`!!${W} && document.querySelectorAll("#flow [data-role=node-type]").length === 3`, 'the component draws its toolbox');
         check('the toolbox has the three node types', (await ev('Array.from(document.querySelectorAll("#flow [data-role=node-type]")).map(b => b.textContent).join()')) === 'Source,Step,Destination');
+        check('the slotted title replaces the default one, and is not left above the component', await ev('(() => { const t = document.querySelector("#flow [data-role=title], #flow .workflow-header h1, #flow .workflow-header h2"); return !!t && t.textContent === "Configured steps" && document.querySelectorAll("#flow > h1").length === 0; })()'));
         check('the JSON box is hidden with hide-json', await ev('document.querySelector("#flow .workflow-output").hidden === true'));
 
         // Keyboard only from here: the toolbox buttons are real buttons, Enter on one adds the node.

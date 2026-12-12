@@ -81,6 +81,8 @@ class WorkflowComponent extends Component {
 
     async init() {
         this.validateStructure();
+        // slotted title, summary and actions: taken before the template is drawn, as every other component does (they were left above it, and the template's own shown)
+        this.slots = this.captureSlots();
         await this.loadSteps();
         await this.loadInitialGraph();
         await this.render();
