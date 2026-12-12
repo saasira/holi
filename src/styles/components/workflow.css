@@ -126,6 +126,22 @@
     background-size: 24px 24px;
 }
 
+:where(body[theme="default"], body:not([theme])) .workflow-viewport {
+    position: relative;
+    min-width: 1200px;
+    min-height: 800px;
+    transform: scale(var(--workflow-zoom, 1));
+    transform-origin: 0 0;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-stage {
+    cursor: grab;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-stage.is-panning {
+    cursor: grabbing;
+}
+
 :where(body[theme="default"], body:not([theme])) .workflow-lines,
 :where(body[theme="default"], body:not([theme])) .workflow-nodes {
     position: absolute;
@@ -409,4 +425,106 @@
         border-right: 0;
         border-bottom: 1px solid #d9e0ea;
     }
+}
+
+/* hidden means hidden, whatever display a rule above gives the element */
+:where(body[theme="default"], body:not([theme])) .holi-workflow [hidden] {
+    display: none !important;
+}
+
+/* Keyboard focus is as visible as selection */
+:where(body[theme="default"], body:not([theme])) .workflow-node:focus-visible,
+:where(body[theme="default"], body:not([theme])) .workflow-stage:focus-visible,
+:where(body[theme="default"], body:not([theme])) .holi-workflow button:focus-visible,
+:where(body[theme="default"], body:not([theme])) .holi-workflow input:focus-visible,
+:where(body[theme="default"], body:not([theme])) .holi-workflow select:focus-visible,
+:where(body[theme="default"], body:not([theme])) .holi-workflow textarea:focus-visible {
+    outline: 3px solid #1d4ed8;
+    outline-offset: 2px;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-node-status {
+    margin: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 650;
+    justify-self: start;
+    background: #eef2f7;
+    color: #334155;
+}
+
+/* A status is a word as well as a colour: the text says it, the colour only helps. */
+:where(body[theme="default"], body:not([theme])) .workflow-node-status[data-status="ok"] { background: #dcf5e8; color: #14633f; }
+:where(body[theme="default"], body:not([theme])) .workflow-node-status[data-status="warn"] { background: #fdf0c9; color: #7a5200; }
+:where(body[theme="default"], body:not([theme])) .workflow-node-status[data-status="error"] { background: #fde0e3; color: #8f1d2c; }
+:where(body[theme="default"], body:not([theme])) .workflow-node[data-status="error"] { border-color: #c43f4b; }
+:where(body[theme="default"], body:not([theme])) .workflow-node[data-status="ok"] { border-color: #20855f; }
+:where(body[theme="default"], body:not([theme])) .workflow-node[data-status="warn"] { border-color: #b58105; }
+:where(body[theme="default"], body:not([theme])) .workflow-node[data-invalid="true"] { border-color: #c43f4b; border-style: dashed; }
+
+:where(body[theme="default"], body:not([theme])) .workflow-connection-list,
+:where(body[theme="default"], body:not([theme])) .workflow-issues {
+    list-style: none;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-connection-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-connection-item {
+    display: flex;
+    gap: 6px;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-connection-item [data-role="connection-select"] {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-connection-item [aria-pressed="true"] {
+    border-color: #3867d6;
+    background: #eaf0ff;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-issue button {
+    min-height: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    text-decoration: underline;
+    padding: 0;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-keys {
+    margin: 0;
+    font-size: 0.78rem;
+    color: #5f6b7a;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-links {
+    display: grid;
+    gap: 8px;
+    border: 1px solid #d9e0ea;
+    border-radius: 6px;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-field {
+    display: grid;
+    gap: 4px;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-field small {
+    color: #5f6b7a;
+}
+
+:where(body[theme="default"], body:not([theme])) .workflow-fields {
+    display: grid;
+    gap: 10px;
 }

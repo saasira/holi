@@ -26,6 +26,7 @@
     "build:examples": "node scripts/build-examples.cjs",
     "serve": "npm run build:examples && webpack serve --config webpack.config.js --mode=development --static public",
     "smoke:examples": "node scripts/smoke-examples.cjs",
+    "test:workflow": "node scripts/workflow-browser-test.cjs",
     "ci:smoke": "npm run build && npm run smoke:examples"
   },
   "devDependencies": {

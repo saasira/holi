@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `workflow`: step types that carry their own configuration. A node type in `node-types` may declare `fields` (`name`, `label`, `type` text/number/select/textarea, `options`, `required`, `default`, `placeholder`, `help`, `summary`), shown in the node's dialog from templates and kept in the node's `config`; `targets` (the types it may flow to, enforced when connecting and in validation), `optionalBranches` (branches that may stay unconnected) and `terminal` (no outgoing branch). `require-process-steps="false"` and no step catalog hide the process step choice.
+- `workflow`: keyboard operation of everything the pointer does. Nodes are focusable with a spoken label (title, type, summary, status, where it flows, problems); arrows move to the nearest node, Alt+arrows move the node, Enter edits it, C starts a connection (C again picks the next branch, Enter on the target ends it, Escape cancels), Delete removes the focused node, `+`, `-`, `0` zoom. The dialog has a choice per branch of where it flows to, keeps Tab inside it and gives the focus back. The connections are also listed as buttons with their own Remove. Every result is said in a live region.
+- `workflow`: zoom (buttons, `+`/`-`/`0`, Ctrl+wheel, the `zoom` attribute; a CSS custom property, no inline style) and panning by dragging empty canvas; pointer drags are exact at any zoom.
+- `workflow`: a host API for showing a graph it holds: `setGraph()`, `setReadOnly()`, `setNodeStates()` (status word, text and summary line per node, not part of the exported graph), `setIssues()` / `clearIssues()` (problems the host found, listed with the component's own, marked on the node they name, cleared by the next change), and the `workflowready` event. `hide-json` hides the JSON box and the import and export buttons. The workflow events now bubble.
+- `workflow`: a new node is placed on the next free place of a grid instead of on top of the last one.
+- Example page `workflow-configured`; `npm run test:workflow` drives it in headless Chrome (`scripts/workflow-browser-test.cjs`).
+
 ## [0.23.0] - 2026-11-17
 
 ### Added

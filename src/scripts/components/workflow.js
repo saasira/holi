@@ -29,6 +29,16 @@ class WorkflowComponent extends Component {
         this.allowCycles = this.readBooleanAttr(['allow-cycles', 'data-allow-cycles'], false);
         this.requireSingleStart = this.readBooleanAttr(['require-single-start', 'data-require-single-start'], true);
         this.requireProcessSteps = this.readBooleanAttr(['require-process-steps', 'data-require-process-steps'], true);
+        this.hideJson = this.readBooleanAttr(['hide-json', 'data-hide-json'], false);
+        this.zoom = this.clampZoom(Number(this.readAttr(['zoom'], '1')) || 1);
+        // What the host says about nodes (live status, a summary line) is not part of the graph: it is never exported.
+        this.nodeStates = new Map();
+        // Problems a host found that the component cannot know of (what a server refused); cleared by the next change.
+        this.externalIssues = [];
+        this.pendingMessage = '';
+        this.pendingFocus = '';
+        this.panState = null;
+        this.fieldCounter = 0;
         this.steps = [];
         this.validation = { valid: true, issues: [] };
         this.draggedType = '';
@@ -63,6 +73,9 @@ class WorkflowComponent extends Component {
         this.boundPointerEnter = () => { this.hovering = true; };
         this.boundPointerLeave = () => { this.hovering = false; };
         this.boundConnectionCondition = () => this.applyConnectionCondition();
+        this.boundNodeKeyDown = (event) => this.handleNodeKeyDown(event);
+        this.boundWheel = (event) => this.handleWheel(event);
+        this.boundDialogKeyDown = (event) => this.handleDialogKeyDown(event);
         this.init();
     }
 
@@ -162,9 +175,34 @@ class WorkflowComponent extends Component {
             processStepId: String(node.processStepId || ''),
             processStepLabel: String(node.processStepLabel || ''),
             serializedState: this.stringifyState(node.serializedState ?? node.processStepState ?? ''),
+            config: this.normalizeConfig(node.config),
             x: Number.isFinite(Number(node.x)) ? Number(node.x) : 80 + index * 260,
             y: Number.isFinite(Number(node.y)) ? Number(node.y) : 80
         };
+    }
+
+    /** A node's configuration: the values of its type's fields, by name, as text. */
+    normalizeConfig(value) {
+        let source = value;
+        if (typeof source === 'string') source = this.parseJson(source);
+        const config = {};
+        if (!source || typeof source !== 'object' || Array.isArray(source)) return config;
+        Object.keys(source).forEach((key) => {
+            const v = source[key];
+            if (v == null) return;
+            config[key] = typeof v === 'string' ? v : String(v);
+        });
+        return config;
+    }
+
+    clampZoom(value) {
+        const z = Number(value);
+        if (!Number.isFinite(z)) return 1;
+        return Math.min(2, Math.max(0.5, Math.round(z * 4) / 4));
+    }
+
+    getTypeDef(type) {
+        return (this.nodeTypes || []).find((nt) => nt.type === type) || null;
     }
 
     /** Resolve a requested node type against the configured set; falls back to the first type. */
@@ -208,6 +246,13 @@ class WorkflowComponent extends Component {
         this.stepSearchEl = this.container.querySelector('[data-field="processStepSearch"]');
         this.serializedStateEl = this.container.querySelector('[data-field="serializedState"]');
         this.nodeTypesEl = this.container.querySelector('[data-role="node-types"]');
+        this.viewportEl = this.container.querySelector('[data-role="viewport"]');
+        this.fieldsEl = this.container.querySelector('[data-role="fields"]');
+        this.linksEl = this.container.querySelector('[data-role="links"]');
+        this.connectionListEl = this.container.querySelector('[data-role="connection-list"]');
+        this.connectionsBoxEl = this.container.querySelector('[data-role="connections-box"]');
+        this.zoomLevelEl = this.container.querySelector('[data-role="zoom-level"]');
+        this.keysEl = this.container.querySelector('[data-role="keys"]');
         this.connectionInspectorEl = this.container.querySelector('[data-role="connection-inspector"]');
         this.connectionSummaryEl = this.container.querySelector('[data-role="connection-summary"]');
         this.connectionConditionEl = this.container.querySelector('[data-field="connection-condition"]');
@@ -226,6 +271,9 @@ class WorkflowComponent extends Component {
         document.addEventListener('pointermove', this.boundPointerMove);
         document.addEventListener('pointerup', this.boundPointerUp);
         document.addEventListener('keydown', this.boundKeyDown);
+        this.nodesEl.addEventListener('keydown', this.boundNodeKeyDown);
+        this.stageEl.addEventListener('wheel', this.boundWheel, { passive: false });
+        this.dialogEl.addEventListener('keydown', this.boundDialogKeyDown);
         this.stageEl.addEventListener('dragover', this.boundDragOver);
         this.stageEl.addEventListener('drop', this.boundDrop);
         this.dialogEl.addEventListener('submit', this.boundSubmit);
@@ -234,9 +282,17 @@ class WorkflowComponent extends Component {
         this.connectionConditionEl?.addEventListener('input', this.boundConnectionCondition);
         this.element.dataset.readonly = this.readonly ? 'true' : 'false';
 
+        if (this.hideJson) {
+            this.container.querySelector('.workflow-output')?.setAttribute('hidden', '');
+            this.element.querySelectorAll('[data-action="export-json"], [data-action="import-json"]').forEach((b) => b.setAttribute('hidden', ''));
+        }
+        if (this.keysEl) this.keysEl.hidden = this.readonly;
+        this.applyZoom();
         this.renderNodeTypes();
         this.renderAll();
         this.pushHistory(); // baseline snapshot for undo
+        // The host cannot know when the graph is drawn: it waits for this (it bubbles, so the <workflow> element gets it).
+        this.element.dispatchEvent(new CustomEvent('workflowready', { detail: { workflow: this.exportGraph() }, bubbles: true }));
     }
 
     renderAll() {
@@ -247,7 +303,41 @@ class WorkflowComponent extends Component {
         this.renderStatus();
     }
 
+    /** The node that has the keyboard focus, so a redraw can give it back. */
+    focusedNodeId() {
+        const active = document.activeElement;
+        if (active && active.matches && active.matches('[data-role="node"]') && this.nodesEl?.contains(active)) return active.dataset.nodeId;
+        return '';
+    }
+
+    /** Words for a person who cannot see the node: what it is, what it holds, how it is doing, what is wrong with it. */
+    describeNode(node, state, problems) {
+        const parts = [`${node.title}, ${this.getNodeTypeLabel(node.type)}`, this.nodeSummary(node)];
+        if (state && (state.text || state.status)) parts.push(state.text || state.status);
+        const outgoing = this.graph.connections.filter((c) => c.from === node.id)
+            .map((c) => this.getNode(c.to)).filter(Boolean).map((n) => n.title);
+        if (outgoing.length) parts.push(`flows to ${outgoing.join(', ')}`);
+        problems.forEach((p) => parts.push(`problem: ${p.message}`));
+        return parts.filter(Boolean).join('. ');
+    }
+
+    /** The line under a node's title: the host's summary, else the values of its type's fields, else its process step. */
+    nodeSummary(node) {
+        const state = this.nodeStates.get(node.id);
+        if (state && state.summary) return state.summary;
+        const fields = this.getTypeDef(node.type)?.fields;
+        if (Array.isArray(fields) && fields.length) {
+            const marked = fields.filter((field) => field.summary === true);
+            const shown = (marked.length ? marked : fields).map((field) => node.config?.[field.name]).filter(Boolean)
+                .map((v) => (v.length > 48 ? `${v.slice(0, 45)}...` : v));
+            return shown.length ? shown.join(' | ') : 'Not set yet';
+        }
+        return node.processStepLabel || 'No process step selected';
+    }
+
     renderNodes() {
+        const focusId = this.pendingFocus || this.focusedNodeId();
+        this.pendingFocus = '';
         const fragment = document.createDocumentFragment();
         this.graph.nodes.forEach((node) => {
             const nodeFragment = this.cloneTemplate('workflow-node-template');
@@ -261,16 +351,32 @@ class WorkflowComponent extends Component {
             el.classList.toggle('is-linking', this.linking?.from === node.id);
             el.querySelector('[data-role="title"]').textContent = node.title;
             el.querySelector('[data-role="type"]').textContent = this.getNodeTypeLabel(node.type);
-            el.querySelector('[data-role="step"]').textContent = node.processStepLabel || 'No process step selected';
+            el.querySelector('[data-role="step"]').textContent = this.nodeSummary(node);
+            const state = this.nodeStates.get(node.id);
+            const statusEl = el.querySelector('[data-role="node-status"]');
+            if (state && (state.text || state.status) && statusEl) {
+                statusEl.hidden = false;
+                statusEl.textContent = state.text || state.status;
+                statusEl.dataset.status = state.status || '';
+                el.dataset.status = state.status || '';
+            }
+            const problems = this.issuesOf(node.id);
+            if (problems.length) {
+                el.dataset.invalid = 'true';
+                el.setAttribute('aria-invalid', 'true');
+            }
+            el.setAttribute('aria-label', this.describeNode(node, state, problems));
             this.renderOutputPorts(el, node);
             fragment.appendChild(nodeFragment);
         });
         this.nodesEl.replaceChildren(fragment);
+        if (focusId) this.nodesEl.querySelector(`[data-node-id="${CSS.escape(focusId)}"]`)?.focus();
     }
 
     /** Outgoing branch labels for a node's type (configurable); a single 'default' when none declared. */
     getNodeBranches(node) {
         const def = (this.nodeTypes || []).find((nt) => nt.type === node?.type);
+        if (def?.terminal) return [];
         const branches = Array.isArray(def?.branches)
             ? def.branches.map((branch) => String(branch || '').trim()).filter(Boolean)
             : [];
@@ -348,6 +454,34 @@ class WorkflowComponent extends Component {
         }
 
         this.renderConnectionInspector();
+        this.renderConnectionList();
+    }
+
+    /** The connections as a list of buttons: the way to find, select and remove one without a pointer. */
+    renderConnectionList() {
+        if (!this.connectionListEl) return;
+        const fragment = document.createDocumentFragment();
+        this.graph.connections.forEach((connection) => {
+            const from = this.getNode(connection.from);
+            const to = this.getNode(connection.to);
+            if (!from || !to) return;
+            const item = this.cloneTemplate('workflow-connection-item-template');
+            const li = item.querySelector('li');
+            li.dataset.connectionId = connection.id;
+            const labelled = this.getNodeBranches(from).length > 1;
+            const text = `${from.title} to ${to.title}${labelled ? ` (${connection.branch})` : ''}`;
+            const select = item.querySelector('[data-role="connection-select"]');
+            select.textContent = text;
+            select.dataset.connectionId = connection.id;
+            select.setAttribute('aria-pressed', connection.id === this.selectedConnectionId ? 'true' : 'false');
+            const remove = item.querySelector('[data-role="connection-remove"]');
+            remove.dataset.connectionId = connection.id;
+            remove.setAttribute('aria-label', `Remove the connection ${text}`);
+            remove.hidden = this.readonly;
+            fragment.appendChild(item);
+        });
+        this.connectionListEl.replaceChildren(fragment);
+        if (this.connectionsBoxEl) this.connectionsBoxEl.hidden = this.graph.connections.length === 0;
     }
 
     /** Show the condition editor for the selected connection; hide it when nothing is selected. */
@@ -382,14 +516,24 @@ class WorkflowComponent extends Component {
         if (this.jsonEl) this.jsonEl.value = JSON.stringify(this.exportGraph(), null, 2);
     }
 
+    /** What a person hears next: kept until the next redraw says it (the status region is a live region). */
+    announce(message) {
+        this.pendingMessage = String(message || '');
+        if (this.statusEl) this.renderStatus(this.pendingMessage);
+    }
+
     renderStatus(message = '') {
         if (!this.statusEl) return;
+        if (!message && this.pendingMessage) {
+            message = this.pendingMessage;
+            this.pendingMessage = '';
+        }
         if (message) {
             this.statusEl.textContent = message;
             return;
         }
         if (this.linking) {
-            this.statusEl.textContent = `Choose a target node for the ${this.linking.branch} branch.`;
+            this.statusEl.textContent = `Choose a target node for the ${this.linking.branch} branch: Enter on it connects, Escape cancels.`;
             return;
         }
         if (this.selectedConnectionId) {
@@ -402,14 +546,86 @@ class WorkflowComponent extends Component {
         this.statusEl.textContent = `${this.graph.nodes.length} nodes, ${this.graph.connections.length} connections`;
     }
 
+    /** What is wrong, by the component's own checks and by what the host found. */
+    allIssues() {
+        return [...(this.validation.issues || []), ...this.externalIssues];
+    }
+
+    issuesOf(nodeId) {
+        return this.allIssues().filter((issue) => issue.nodeId && issue.nodeId === nodeId);
+    }
+
     renderIssues() {
         if (!this.issuesEl) return;
         this.issuesEl.replaceChildren();
-        (this.validation.issues || []).slice(0, 6).forEach((issue) => {
-            const item = document.createElement('li');
-            item.textContent = issue.message;
+        this.allIssues().slice(0, 12).forEach((issue) => {
+            const fragment = this.cloneTemplate('workflow-issue-template');
+            const item = fragment.querySelector('li');
+            const button = fragment.querySelector('[data-role="issue-focus"]');
+            if (issue.nodeId && this.getNode(issue.nodeId)) {
+                button.textContent = issue.message;
+                button.dataset.nodeId = issue.nodeId;
+            } else {
+                item.replaceChildren(document.createTextNode(issue.message));
+            }
             this.issuesEl.appendChild(item);
         });
+    }
+
+    /**
+     * Problems the host found (what a server would refuse): [{ message, nodeId? }]. They are listed with the component's own, a node they name
+     * says so to a screen reader, and the next change to the graph clears them (they were about the graph as it was).
+     */
+    setIssues(issues) {
+        this.externalIssues = (Array.isArray(issues) ? issues : []).map((issue) => ({
+            code: String(issue?.code || 'host'),
+            message: String(issue?.message || issue || ''),
+            nodeId: issue?.nodeId ? String(issue.nodeId) : ''
+        })).filter((issue) => issue.message);
+        this.renderNodes();
+        this.renderIssues();
+        const total = this.allIssues().length;
+        this.announce(total ? `${total} problem${total === 1 ? '' : 's'} found.` : 'No problems found.');
+    }
+
+    clearIssues() {
+        if (!this.externalIssues.length) return;
+        this.externalIssues = [];
+        this.renderNodes();
+        this.renderIssues();
+    }
+
+    /** What the host says of nodes, by id: { status: 'ok'|'warn'|'error'|'idle'|..., text, summary }. Not part of the graph. */
+    setNodeStates(states) {
+        this.nodeStates = new Map(Object.entries(states || {}).map(([id, state]) => [id, {
+            status: String(state?.status || ''), text: String(state?.text || ''), summary: String(state?.summary || '')
+        }]));
+        this.renderNodes();
+    }
+
+    /** Replaces the graph (no change event, no undo step): how a host shows a graph it holds. */
+    setGraph(payload) {
+        this.graph = this.normalizeGraph(payload || this.createEmptyGraph());
+        this.linking = null;
+        this.selectedNodeId = '';
+        this.selectedConnectionId = '';
+        this.externalIssues = [];
+        this.nodeStates = new Map();
+        this.validation = { valid: true, issues: [] };
+        this.history = [];
+        this.historyIndex = -1;
+        this.renderAll();
+        this.pushHistory();
+    }
+
+    /** Looking only, or editing: the same canvas. */
+    setReadOnly(flag) {
+        this.readonly = !!flag;
+        if (this.element) this.element.dataset.readonly = this.readonly ? 'true' : 'false';
+        if (this.keysEl) this.keysEl.hidden = this.readonly;
+        this.linking = null;
+        this.renderAll();
+        this.updateUndoRedoState();
     }
 
     renderNodeTypes() {
@@ -439,6 +655,31 @@ class WorkflowComponent extends Component {
             this.selectConnection(connectionEl.dataset.connectionId);
             return;
         }
+
+        const issueEl = event.target.closest('[data-role="issue-focus"]');
+        if (issueEl && issueEl.dataset.nodeId) {
+            this.focusNode(issueEl.dataset.nodeId);
+            return;
+        }
+        const listedEl = event.target.closest('[data-role="connection-select"]');
+        if (listedEl) {
+            this.selectConnection(listedEl.dataset.connectionId);
+            return;
+        }
+        if (action === 'remove-listed-connection') {
+            if (this.readonly) return;
+            const id = actionEl.dataset.connectionId;
+            const gone = this.getConnection(id);
+            this.graph.connections = this.graph.connections.filter((connection) => connection.id !== id);
+            if (this.selectedConnectionId === id) this.selectedConnectionId = '';
+            this.announce(gone ? `Removed the connection from ${this.getNode(gone.from)?.title} to ${this.getNode(gone.to)?.title}.` : 'Removed.');
+            this.renderAll();
+            this.notifyChange();
+            return;
+        }
+        if (action === 'zoom-in') { this.setZoom(this.zoom + 0.25); return; }
+        if (action === 'zoom-out') { this.setZoom(this.zoom - 0.25); return; }
+        if (action === 'zoom-reset') { this.setZoom(1); return; }
 
         // Click a toolbox node type to add a node of that type (also draggable onto the canvas).
         const typeEl = event.target.closest('[data-role="node-type"]');
@@ -472,9 +713,12 @@ class WorkflowComponent extends Component {
     }
 
     handlePointerDown(event) {
-        if (this.readonly) return;
         const nodeEl = event.target.closest('[data-role="node"]');
-        if (!nodeEl || !this.nodesEl.contains(nodeEl)) return;
+        if (!nodeEl || !this.nodesEl.contains(nodeEl)) {
+            this.startPan(event);
+            return;
+        }
+        if (this.readonly) return;
 
         // Drag from a branch output port to draw a connection to a target node.
         const portEl = event.target.closest('[data-role="port-out"]');
@@ -508,21 +752,40 @@ class WorkflowComponent extends Component {
         nodeEl.classList.add('is-dragging');
     }
 
+    /** A point of the stage under the pointer, in the stage's own (unzoomed) units. */
+    stagePoint(event) {
+        const rect = this.stageEl.getBoundingClientRect();
+        return {
+            x: (event.clientX - rect.left + this.stageEl.scrollLeft) / this.zoom,
+            y: (event.clientY - rect.top + this.stageEl.scrollTop) / this.zoom
+        };
+    }
+
+    /** Dragging empty canvas scrolls it (the stage's scrollbars do the rest). */
+    startPan(event) {
+        if (event.button !== undefined && event.button !== 0) return;
+        if (!this.stageEl.contains(event.target)) return;
+        if (event.target.closest('path, button, input, select, textarea, label, [data-role="node"]')) return;
+        this.panState = { x: event.clientX, y: event.clientY, left: this.stageEl.scrollLeft, top: this.stageEl.scrollTop };
+        this.stageEl.classList.add('is-panning');
+    }
+
     handlePointerMove(event) {
+        if (this.panState) {
+            this.stageEl.scrollLeft = this.panState.left - (event.clientX - this.panState.x);
+            this.stageEl.scrollTop = this.panState.top - (event.clientY - this.panState.y);
+            return;
+        }
         if (this.linking?.mode === 'drag') {
-            const rect = this.stageEl.getBoundingClientRect();
-            this.linking.pointer = {
-                x: event.clientX - rect.left + this.stageEl.scrollLeft,
-                y: event.clientY - rect.top + this.stageEl.scrollTop
-            };
+            this.linking.pointer = this.stagePoint(event);
             this.renderConnections();
             return;
         }
         if (!this.dragState) return;
         const node = this.getNode(this.dragState.nodeId);
         if (!node) return;
-        const dx = event.clientX - this.dragState.startClientX;
-        const dy = event.clientY - this.dragState.startClientY;
+        const dx = (event.clientX - this.dragState.startClientX) / this.zoom;
+        const dy = (event.clientY - this.dragState.startClientY) / this.zoom;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) this.dragState.moved = true;
         node.x = Math.max(20, this.dragState.startX + dx);
         node.y = Math.max(20, this.dragState.startY + dy);
@@ -536,6 +799,11 @@ class WorkflowComponent extends Component {
     }
 
     handlePointerUp(event) {
+        if (this.panState) {
+            this.panState = null;
+            this.stageEl.classList.remove('is-panning');
+            return;
+        }
         // Finish a port drag: connect to whatever node is under the pointer.
         if (this.linking?.mode === 'drag') {
             const under = event ? document.elementFromPoint(event.clientX, event.clientY) : null;
@@ -566,24 +834,164 @@ class WorkflowComponent extends Component {
             }
             if (this.linking) {
                 this.linking = null;
+                this.announce('Connection cancelled.');
                 this.renderAll();
             }
             return;
         }
 
         if (event.key === 'Delete' || event.key === 'Backspace') {
-            // Only when pointing at this builder, not readonly, dialog closed, and not typing in a field.
-            if (this.readonly || !this.hovering) return;
+            // Only when pointing at this builder or a node has the focus, not readonly, dialog closed, and not typing in a field.
+            const focused = this.focusedNodeId();
+            if (this.readonly || !(this.hovering || focused)) return;
             if (this.modalEl && !this.modalEl.hidden) return;
             const tag = String(document.activeElement?.tagName || '').toLowerCase();
             if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
             if (this.selectedConnectionId) {
                 event.preventDefault();
                 this.removeSelectedConnection();
-            } else if (this.selectedNodeId) {
+            } else if (focused || this.selectedNodeId) {
                 event.preventDefault();
-                this.deleteNode(this.selectedNodeId);
+                this.deleteNode(focused || this.selectedNodeId);
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Keyboard: every thing the pointer does
+    // -------------------------------------------------------------------------
+
+    handleNodeKeyDown(event) {
+        const nodeEl = event.target.closest('[data-role="node"]');
+        if (!nodeEl || event.target !== nodeEl) return;
+        if (event.ctrlKey || event.metaKey) return;
+        const id = nodeEl.dataset.nodeId;
+        const key = event.key;
+        if (key === 'Enter' || key === ' ') {
+            event.preventDefault();
+            if (this.linking && this.linking.from !== id) {
+                this.completeConnection(id);
+                return;
+            }
+            if (key === 'Enter' && !this.readonly) this.openDialog(id);
+            else this.focusNode(id);
+            return;
+        }
+        const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+        if (arrows[key]) {
+            event.preventDefault();
+            const [dx, dy] = arrows[key];
+            if (event.altKey && !this.readonly) this.moveNode(id, dx * 16, dy * 16);
+            else this.focusNeighbour(id, dx, dy);
+            return;
+        }
+        if ((key === 'c' || key === 'C') && !this.readonly) {
+            event.preventDefault();
+            this.startKeyLink(id);
+            return;
+        }
+        if (key === '+' || key === '=') { event.preventDefault(); this.setZoom(this.zoom + 0.25); return; }
+        if (key === '-') { event.preventDefault(); this.setZoom(this.zoom - 0.25); return; }
+        if (key === '0') { event.preventDefault(); this.setZoom(1); }
+    }
+
+    /** Puts the keyboard focus on a node (and selects it). */
+    focusNode(id) {
+        if (!this.getNode(id)) return;
+        this.selectedNodeId = id;
+        this.selectedConnectionId = '';
+        this.pendingFocus = id;
+        this.renderNodes();
+        this.renderConnections();
+        this.renderStatus();
+    }
+
+    /** The nearest node in the direction of an arrow key. */
+    focusNeighbour(id, dx, dy) {
+        const from = this.getNode(id);
+        if (!from) return;
+        let best = null;
+        let bestScore = Infinity;
+        this.graph.nodes.forEach((node) => {
+            if (node.id === id) return;
+            const ox = node.x - from.x;
+            const oy = node.y - from.y;
+            const along = ox * dx + oy * dy;
+            if (along <= 0) return;
+            const across = Math.abs(dx ? oy : ox);
+            const score = along + across * 2;
+            if (score < bestScore) {
+                bestScore = score;
+                best = node;
+            }
+        });
+        if (best) this.focusNode(best.id);
+    }
+
+    moveNode(id, dx, dy) {
+        const node = this.getNode(id);
+        if (!node) return;
+        node.x = Math.max(20, node.x + dx);
+        node.y = Math.max(20, node.y + dy);
+        this.announce(`${node.title} moved.`);
+        this.pendingFocus = id;
+        this.renderAll();
+        this.notifyChange();
+    }
+
+    /** C on a node: start a connection from its first branch; C again picks the next branch. */
+    startKeyLink(id) {
+        const node = this.getNode(id);
+        if (!node) return;
+        const branches = this.getNodeBranches(node);
+        if (!branches.length) {
+            this.announce(`${node.title} has nothing to connect to: it ends the flow.`);
+            return;
+        }
+        let index = 0;
+        if (this.linking && this.linking.mode === 'key' && this.linking.from === id) {
+            index = (branches.indexOf(this.linking.branch) + 1) % branches.length;
+        }
+        this.linking = { from: id, branch: branches[index], mode: 'key', pointer: null };
+        const branchText = branches.length > 1 ? `, branch ${branches[index]}` : '';
+        this.announce(`Connecting from ${node.title}${branchText}. Move to the target node and press Enter; Escape cancels${branches.length > 1 ? '; C picks the next branch' : ''}.`);
+        this.pendingFocus = id;
+        this.renderAll();
+    }
+
+    handleWheel(event) {
+        if (!event.ctrlKey) return;
+        event.preventDefault();
+        this.setZoom(this.zoom + (event.deltaY < 0 ? 0.25 : -0.25));
+    }
+
+    setZoom(value) {
+        const next = this.clampZoom(value);
+        if (next === this.zoom) return;
+        this.zoom = next;
+        this.applyZoom();
+        this.announce(`Zoom ${Math.round(next * 100)} percent.`);
+    }
+
+    applyZoom() {
+        this.viewportEl?.style.setProperty('--workflow-zoom', String(this.zoom));
+        if (this.zoomLevelEl) this.zoomLevelEl.textContent = `${Math.round(this.zoom * 100)}%`;
+    }
+
+    /** Tab stays inside the open dialog. */
+    handleDialogKeyDown(event) {
+        if (event.key !== 'Tab') return;
+        const controls = Array.from(this.dialogEl.querySelectorAll('input, select, textarea, button'))
+            .filter((el) => !el.disabled && !el.closest('[hidden]'));
+        if (!controls.length) return;
+        const first = controls[0];
+        const last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
         }
     }
 
@@ -598,14 +1006,18 @@ class WorkflowComponent extends Component {
         event.preventDefault();
         if (this.readonly) return;
         const type = event.dataTransfer?.getData?.('text/plain') || this.draggedType || 'action';
-        const rect = this.stageEl.getBoundingClientRect();
-        const x = event.clientX - rect.left + this.stageEl.scrollLeft - NODE_SIZE.width / 2;
-        const y = event.clientY - rect.top + this.stageEl.scrollTop - NODE_SIZE.height / 2;
-        this.addNode(type, x, y);
+        const point = this.stagePoint(event);
+        this.addNode(type, point.x - NODE_SIZE.width / 2, point.y - NODE_SIZE.height / 2);
     }
 
-    addNode(type, x = 80, y = 80) {
+    addNode(type, x, y) {
         if (this.readonly) return;
+        const count = this.graph.nodes.length;
+        // Not given a place (a click or a key, not a drop): the next free slot of a grid, never on top of another node.
+        if (x === undefined || y === undefined) {
+            x = 60 + (count % 4) * 260;
+            y = 60 + Math.floor(count / 4) * 160;
+        }
         const node = this.normalizeNode({
             id: this.nextNodeId(),
             type: this.resolveNodeType(type),
@@ -614,6 +1026,8 @@ class WorkflowComponent extends Component {
         });
         this.graph.nodes.push(node);
         this.selectedNodeId = node.id;
+        this.pendingFocus = node.id;
+        this.announce(`Added ${node.title}. Enter edits it.`);
         this.renderAll();
         this.notifyChange();
     }
@@ -635,20 +1049,42 @@ class WorkflowComponent extends Component {
         this.renderStatus();
     }
 
+    /** Whether a connection from one node to another is allowed by the types' `targets` (all types when a type names none). */
+    canConnect(from, to) {
+        if (!from || !to || from.id === to.id) return false;
+        const targets = this.getTypeDef(from.type)?.targets;
+        return !Array.isArray(targets) || targets.includes(to.type);
+    }
+
+    /** Draws (or moves) the connection of a branch; answers { ok, message }. */
+    connect(fromId, branch, toId) {
+        const from = this.getNode(fromId);
+        const to = this.getNode(toId);
+        if (!from || !to) return { ok: false, message: 'That node is not there.' };
+        if (!this.canConnect(from, to)) {
+            return { ok: false, message: `${from.title} (${this.getNodeTypeLabel(from.type)}) cannot flow to ${to.title} (${this.getNodeTypeLabel(to.type)}).` };
+        }
+        const existing = this.graph.connections.find((connection) => connection.from === fromId && connection.branch === branch);
+        if (existing) existing.to = toId;
+        else {
+            this.graph.connections.push({ id: this.nextConnectionId(), from: fromId, to: toId, branch, condition: '' });
+        }
+        const labelled = this.getNodeBranches(from).length > 1;
+        return { ok: true, message: `Connected ${from.title} to ${to.title}${labelled ? ` on ${branch}` : ''}.` };
+    }
+
     completeConnection(to) {
         if (!this.linking || this.linking.from === to) return;
-        const branch = this.linking.branch || 'default';
-        const existing = this.graph.connections.find((connection) => connection.from === this.linking.from && connection.branch === branch);
-        if (existing) existing.to = to;
-        else {
-            this.graph.connections.push({
-                id: this.nextConnectionId(),
-                from: this.linking.from,
-                to,
-                branch,
-                condition: ''
-            });
+        const result = this.connect(this.linking.from, this.linking.branch || 'default', to);
+        this.announce(result.message);
+        if (!result.ok) {
+            // A drag is over whatever it found; a keyboard connection stays, to be pointed at another node.
+            if (this.linking.mode === 'drag') this.linking = null;
+            this.renderAll();
+            return;
         }
+        // A keyboard connection leaves the focus where it began: the next C makes the next branch's.
+        this.pendingFocus = this.linking.mode === 'key' ? this.linking.from : '';
         this.linking = null;
         this.renderAll();
         this.notifyChange();
@@ -674,9 +1110,92 @@ class WorkflowComponent extends Component {
         this.container.querySelector('[data-role="dialog-title"]').textContent = `Configure ${node.title}`;
         this.container.querySelector('[data-field="title"]').value = node.title;
         if (this.stepSearchEl) this.stepSearchEl.value = '';
+        // Process steps are for a workflow that has a catalog of them; a node type with its own fields needs none.
+        const hasSteps = this.steps.length > 0;
+        this.container.querySelectorAll('[data-role="step-field"], [data-role="state-field"]').forEach((el) => { el.hidden = !hasSteps; });
         this.renderStepOptions(node.processStepId, '');
         this.serializedStateEl.value = node.serializedState || '';
+        this.renderFields(node);
+        this.renderLinks(node);
         this.modalEl.hidden = false;
+        (this.fieldsEl?.querySelector('[data-role="field-input"]') || this.container.querySelector('[data-field="title"]')).focus();
+    }
+
+    /** The fields of the node's type, from templates: one control per field, filled with the node's values. */
+    renderFields(node) {
+        if (!this.fieldsEl) return;
+        this.fieldsEl.replaceChildren();
+        const fields = this.getTypeDef(node.type)?.fields;
+        (Array.isArray(fields) ? fields : []).forEach((field) => {
+            const name = String(field?.name || '').trim();
+            if (!name) return;
+            const kind = field.type === 'select' ? 'select' : field.type === 'textarea' ? 'textarea' : 'text';
+            const fragment = this.cloneTemplate(`workflow-field-${kind}-template`);
+            fragment.querySelector('[data-role="field-label"]').textContent = String(field.label || name) + (field.required ? ' (required)' : '');
+            const input = fragment.querySelector('[data-role="field-input"]');
+            input.dataset.fieldName = name;
+            input.name = name;
+            if (field.required) input.setAttribute('aria-required', 'true');
+            if (field.placeholder && kind !== 'select') input.placeholder = String(field.placeholder);
+            if (kind === 'text' && field.type === 'number') input.type = 'number';
+            if (kind === 'text' && field.maxLength) input.maxLength = Number(field.maxLength) || 524288;
+            const current = node.config?.[name] ?? (field.default == null ? '' : String(field.default));
+            if (kind === 'select') {
+                const options = Array.isArray(field.options) ? field.options : [];
+                if (!field.required) {
+                    const blank = this.cloneTemplate('workflow-step-option-template').querySelector('option');
+                    blank.value = '';
+                    blank.textContent = String(field.blank || 'Not set');
+                    input.appendChild(blank);
+                }
+                options.forEach((option) => {
+                    const value = typeof option === 'object' ? String(option.value) : String(option);
+                    const label = typeof option === 'object' ? String(option.label || option.value) : String(option);
+                    const el = this.cloneTemplate('workflow-step-option-template').querySelector('option');
+                    el.value = value;
+                    el.textContent = label;
+                    input.appendChild(el);
+                });
+            }
+            input.value = current;
+            if (field.help) {
+                const help = fragment.querySelector('[data-role="field-help"]');
+                help.hidden = false;
+                help.textContent = String(field.help);
+                help.id = `workflow-help-${this.container.getAttribute('data-component-id')}-${this.fieldCounter += 1}`;
+                input.setAttribute('aria-describedby', help.id);
+            }
+            this.fieldsEl.appendChild(fragment);
+        });
+    }
+
+    /** One choice per branch of the node: where it flows to. The same connection a drag or C makes, for a person who does neither. */
+    renderLinks(node) {
+        if (!this.linksEl) return;
+        this.linksEl.querySelectorAll('[data-role="link"]').forEach((el) => el.remove());
+        const branches = this.getNodeBranches(node);
+        const targets = this.graph.nodes.filter((other) => this.canConnect(node, other));
+        this.linksEl.hidden = !branches.length || !targets.length;
+        if (this.linksEl.hidden) return;
+        branches.forEach((branch) => {
+            const fragment = this.cloneTemplate('workflow-link-field-template');
+            fragment.querySelector('[data-role="link-label"]').textContent = branches.length > 1 ? `On ${branch}` : 'Then';
+            const select = fragment.querySelector('[data-role="link-select"]');
+            select.dataset.branch = branch;
+            const blank = this.cloneTemplate('workflow-step-option-template').querySelector('option');
+            blank.value = '';
+            blank.textContent = 'Nothing';
+            select.appendChild(blank);
+            targets.forEach((target) => {
+                const option = this.cloneTemplate('workflow-step-option-template').querySelector('option');
+                option.value = target.id;
+                option.textContent = `${target.title} (${this.getNodeTypeLabel(target.type)})`;
+                select.appendChild(option);
+            });
+            const current = this.graph.connections.find((c) => c.from === node.id && c.branch === branch);
+            select.value = current ? current.to : '';
+            this.linksEl.appendChild(fragment);
+        });
     }
 
     renderStepOptions(selectedId = '', filter = '') {
@@ -715,17 +1234,42 @@ class WorkflowComponent extends Component {
         const title = this.container.querySelector('[data-field="title"]').value.trim();
         const step = this.getStep(this.stepSelectEl.value);
         node.title = title || node.title;
-        node.processStepId = step?.id || '';
-        node.processStepLabel = step?.label || '';
-        node.serializedState = step?.serializedState || '';
+        if (this.steps.length) {
+            node.processStepId = step?.id || '';
+            node.processStepLabel = step?.label || '';
+            node.serializedState = step?.serializedState || '';
+        }
+        this.fieldsEl?.querySelectorAll('[data-field-name]').forEach((input) => {
+            const value = String(input.value || '').trim();
+            if (value) node.config[input.dataset.fieldName] = value;
+            else delete node.config[input.dataset.fieldName];
+        });
+        const refused = [];
+        if (this.linksEl && !this.linksEl.hidden) {
+            this.linksEl.querySelectorAll('[data-role="link-select"]').forEach((select) => {
+                const branch = select.dataset.branch;
+                if (!select.value) {
+                    this.graph.connections = this.graph.connections.filter((c) => !(c.from === node.id && c.branch === branch));
+                    return;
+                }
+                const result = this.connect(node.id, branch, select.value);
+                if (!result.ok) refused.push(result.message);
+            });
+        }
+        const id = node.id;
         this.closeDialog();
+        this.pendingFocus = id;
+        if (refused.length) this.announce(refused.join(' '));
         this.renderAll();
         this.notifyChange();
     }
 
     closeDialog() {
+        const id = this.editingNodeId;
         this.modalEl.hidden = true;
         this.editingNodeId = '';
+        // Back where the person was.
+        if (id) this.nodesEl?.querySelector(`[data-node-id="${CSS.escape(id)}"]`)?.focus();
     }
 
     deleteNode(id) {
@@ -851,12 +1395,17 @@ class WorkflowComponent extends Component {
             : 'Workflow has validation issues.');
         this.element.dispatchEvent(new CustomEvent('workflowsave', {
             detail: { workflow: this.exportGraph(), validation: this.validation },
-            cancelable: true
+            cancelable: true,
+            bubbles: true
         }));
     }
 
     /** Record a change: snapshot for undo, then notify listeners. */
     notifyChange() {
+        if (this.externalIssues.length) {
+            this.externalIssues = [];
+            this.renderIssues();
+        }
         this.pushHistory();
         this.dispatchWorkflowEvent('workflowchange');
     }
@@ -972,14 +1521,26 @@ class WorkflowComponent extends Component {
             const declaredBranches = this.getNodeBranches(node);
             const outgoing = connections.filter((connection) => connection.from === node.id);
             const usedBranches = new Set(outgoing.map((connection) => connection.branch));
+            const optional = this.getTypeDef(node.type)?.optionalBranches;
             if (declaredBranches.length > 1) {
                 declaredBranches.forEach((branch) => {
+                    if (Array.isArray(optional) && optional.includes(branch)) return;
                     if (!usedBranches.has(branch)) {
                         issues.push({ code: 'missing_branch', message: `${node.title || node.id} is missing a "${branch}" branch.`, nodeId: node.id });
                     }
                 });
             }
+            // The type's own fields: a required one must be given. (What the values mean is for the host and the engine behind it.)
+            (this.getTypeDef(node.type)?.fields || []).forEach((field) => {
+                if (field?.required && !String(node.config?.[field.name] || '').trim()) {
+                    issues.push({ code: 'missing_field', message: `${node.title || node.id}: ${field.label || field.name} is required.`, nodeId: node.id });
+                }
+            });
             outgoing.forEach((connection) => {
+                const target = this.getNode(connection.to);
+                if (target && !this.canConnect(node, target)) {
+                    issues.push({ code: 'target_type', message: `${node.title || node.id} cannot flow to ${target.title || target.id}.`, nodeId: node.id, connectionId: connection.id });
+                }
                 if (!declaredBranches.includes(connection.branch)) {
                     issues.push({ code: 'unknown_branch', message: `${node.title || node.id} has a connection on an undeclared branch "${connection.branch}".`, connectionId: connection.id });
                 }
@@ -1035,7 +1596,8 @@ class WorkflowComponent extends Component {
     dispatchWorkflowEvent(name) {
         this.element.dispatchEvent(new CustomEvent(name, {
             detail: { workflow: this.exportGraph() },
-            cancelable: true
+            cancelable: true,
+            bubbles: true
         }));
     }
 
@@ -1045,7 +1607,8 @@ class WorkflowComponent extends Component {
                 workflow: this.exportGraph(),
                 validation
             },
-            cancelable: true
+            cancelable: true,
+            bubbles: true
         }));
     }
 
@@ -1100,6 +1663,9 @@ class WorkflowComponent extends Component {
         document.removeEventListener('pointermove', this.boundPointerMove);
         document.removeEventListener('pointerup', this.boundPointerUp);
         document.removeEventListener('keydown', this.boundKeyDown);
+        this.nodesEl?.removeEventListener('keydown', this.boundNodeKeyDown);
+        this.stageEl?.removeEventListener('wheel', this.boundWheel);
+        this.dialogEl?.removeEventListener('keydown', this.boundDialogKeyDown);
         this.stageEl?.removeEventListener('dragover', this.boundDragOver);
         this.stageEl?.removeEventListener('drop', this.boundDrop);
         this.dialogEl?.removeEventListener('submit', this.boundSubmit);

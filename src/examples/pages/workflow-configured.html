@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Workflow with configured steps</title>
+        <link rel="stylesheet" href="/dist/holi.css">
+        <script src="/dist/holi.js"></script>
+    </head>
+    <body>
+        <main>
+            <!--
+              Node types that carry their own fields (no catalog of process steps), name what each may flow to (`targets`),
+              which branches may stay unconnected (`optionalBranches`), and end the flow (`terminal`). The host fills in
+              status and problems with setNodeStates() and setIssues(); the keyboard does all that the pointer does.
+            -->
+            <workflow id="flow" data-require-process-steps="false" data-hide-json="true" data-require-single-start="true"
+                      node-types='[
+                        {"type":"source","label":"Source","targets":["step"],
+                         "fields":[{"name":"name","label":"Name","required":true,"summary":true,"placeholder":"orders"}]},
+                        {"type":"step","label":"Step","branches":["ok","rejected"],"optionalBranches":["rejected"],"targets":["sink"],
+                         "fields":[{"name":"format","label":"Format","type":"select","options":["json","csv","text"],"default":"json","summary":true},
+                                   {"name":"mapping","label":"Mapping","type":"textarea","help":"One column=source per line."}]},
+                        {"type":"sink","label":"Destination","terminal":true,
+                         "fields":[{"name":"name","label":"Name","required":true,"summary":true}]}
+                      ]'>
+                <h1 slot="title">Configured steps</h1>
+                <p slot="summary">Each step type declares its fields, what it may flow to and which branches are optional.</p>
+            </workflow>
+        </main>
+    </body>
+</html>

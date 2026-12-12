@@ -30,6 +30,10 @@ function assert(condition, message) {
 
 const sourceChecks = [
     {
+        file: 'src/examples/pages/workflow-configured.html',
+        patterns: ['<workflow', '"terminal":true', '"optionalBranches"', '"targets"', '"fields"', 'data-hide-json']
+    },
+    {
         file: 'src/examples/pages/layout.html',
         patterns: ['<layout>', '<block>', '<region']
     },
