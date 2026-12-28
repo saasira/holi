@@ -1,0 +1,147 @@
+:where(body[theme="default"], body:not([theme])) .holi-ribbon {
+    --ribbon-surface: #f3f5f9;
+    --ribbon-panel: #ffffff;
+    --ribbon-border: #d6dde8;
+    --ribbon-text: #0f172a;
+    --ribbon-muted: #475569;
+    --ribbon-hover: #e6ecf5;
+    --ribbon-active: #cfe0fb;
+    --ribbon-accent: #1d4ed8;
+    background: var(--ribbon-surface);
+    border-bottom: 1px solid var(--ribbon-border);
+    color: var(--ribbon-text);
+    font: 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 4px 8px 0;
+    overflow-x: auto;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--ribbon-muted);
+    padding: 6px 14px;
+    cursor: pointer;
+    font: inherit;
+    white-space: nowrap;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab[hidden] { display: none; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab[data-contextual="true"] { color: var(--ribbon-accent); }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab:hover { background: var(--ribbon-hover); }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab[aria-selected="true"] {
+    color: var(--ribbon-text);
+    border-bottom-color: var(--ribbon-accent);
+    background: var(--ribbon-panel);
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-body {
+    background: var(--ribbon-panel);
+    border-top: 1px solid var(--ribbon-border);
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-panel {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    padding: 6px 8px;
+    min-height: 84px;
+    overflow-x: auto;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-panel[hidden] { display: none; }
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-group {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 0 8px;
+    border-right: 1px solid var(--ribbon-border);
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-group-items {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: flex-start;
+    gap: 2px;
+    max-height: 66px;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-group-label {
+    text-align: center;
+    color: var(--ribbon-muted);
+    font-size: 11px;
+    padding-top: 2px;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-caret,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-menuitem {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 3px 6px;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button:hover,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-caret:hover,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-menuitem:hover { background: var(--ribbon-hover); }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button:focus-visible,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-tab:focus-visible { outline: 2px solid var(--ribbon-accent); outline-offset: -2px; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button.is-active,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button[aria-pressed="true"] {
+    background: var(--ribbon-active);
+    border-color: var(--ribbon-accent);
+}
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button:disabled { opacity: .4; cursor: default; }
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button[data-size="large"] {
+    flex-direction: column;
+    justify-content: center;
+    min-width: 48px;
+    height: 62px;
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-button[data-size="large"] .holi-ribbon-icon { font-size: 24px; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-icon { min-width: 18px; text-align: center; font-size: 15px; }
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-splitbutton { position: relative; display: inline-flex; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-splitbutton[data-size="large"] { flex-direction: column; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-caret::before { content: "\25BE"; }
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 30;
+    min-width: 150px;
+    display: flex;
+    flex-direction: column;
+    background: var(--ribbon-panel);
+    border: 1px solid var(--ribbon-border);
+    border-radius: 6px;
+    padding: 4px;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, .18);
+}
+
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-menu[hidden] { display: none; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon-separator { align-self: stretch; width: 1px; margin: 2px 4px; background: var(--ribbon-border); }
+
+/* narrow: icons only, small groups wrap tighter */
+:where(body[theme="default"], body:not([theme])) .holi-ribbon[data-collapsed="true"] .holi-ribbon-label,
+:where(body[theme="default"], body:not([theme])) .holi-ribbon[data-collapsed="true"] .holi-ribbon-group-label { display: none; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon[data-collapsed="true"] .holi-ribbon-button[data-size="large"] { height: 32px; min-width: 32px; }
+:where(body[theme="default"], body:not([theme])) .holi-ribbon[data-collapsed="true"] .holi-ribbon-panel { min-height: 40px; }

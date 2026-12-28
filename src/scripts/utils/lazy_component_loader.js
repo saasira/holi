@@ -229,6 +229,13 @@ const componentEntries = [
         load: () => import('../components/menubar.js')
     },
     {
+        id: 'ribbon',
+        aliases: ['ribbon'],
+        styles: ['ribbon'],
+        resolve: (mod) => mod.RibbonComponent,
+        load: () => import('../components/ribbon.js')
+    },
+    {
         id: 'offline',
         aliases: ['offline'],
         styles: ['offline'],
