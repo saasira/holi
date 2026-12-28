@@ -1,0 +1,42 @@
+<template id="ribbon-template">
+    <div class="holi-ribbon" data-collapsed="false">
+        <div class="holi-ribbon-tabs" role="tablist" data-role="tabs"></div>
+        <div class="holi-ribbon-body" data-role="body"></div>
+    </div>
+</template>
+
+<template id="ribbon-tab-template">
+    <button type="button" class="holi-ribbon-tab" role="tab" data-action="tab" aria-selected="false"></button>
+</template>
+
+<template id="ribbon-button-template">
+    <button type="button" class="holi-ribbon-button" data-action="command">
+        <span class="holi-ribbon-icon" data-role="icon" aria-hidden="true"></span>
+        <span class="holi-ribbon-label" data-role="label"></span>
+    </button>
+</template>
+
+<template id="ribbon-split-template">
+    <span class="holi-ribbon-splitbutton">
+        <button type="button" class="holi-ribbon-button" data-action="command">
+            <span class="holi-ribbon-icon" data-role="icon" aria-hidden="true"></span>
+            <span class="holi-ribbon-label" data-role="label"></span>
+        </button>
+        <button type="button" class="holi-ribbon-caret" data-action="menu" aria-haspopup="true" aria-label="More"></button>
+    </span>
+</template>
+
+<template id="ribbon-menu-template">
+    <div class="holi-ribbon-menu" role="menu" hidden></div>
+</template>
+
+<template id="ribbon-menu-item-template">
+    <button type="button" class="holi-ribbon-menuitem" role="menuitem" data-action="command"></button>
+</template>
+
+<template id="ribbon-group-template">
+    <div class="holi-ribbon-group" role="group">
+        <div class="holi-ribbon-group-items" data-role="items"></div>
+        <div class="holi-ribbon-group-label" data-role="label"></div>
+    </div>
+</template>

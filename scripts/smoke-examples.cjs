@@ -50,6 +50,10 @@ const sourceChecks = [
         patterns: ['component="accordion"', 'role="accordion"', '<accordion', 'provider="faq"', 'getContent']
     },
     {
+        file: 'src/examples/pages/ribbon.html',
+        patterns: ['<ribbon', '<ribbon-tab', 'ribbon-command']
+    },
+    {
         file: 'src/examples/pages/tree.html',
         patterns: ['component="tree"', 'role="holi-tree"', '<tree']
     },
@@ -117,6 +121,7 @@ const builtChecks = [
     'public/examples/pages/menubar.html',
     'public/examples/pages/accordion.html',
     'public/examples/pages/navigation.html',
+    'public/examples/pages/ribbon.html',
     'public/examples/pages/tree.html',
     'public/examples/pages/treepanel.html',
     'public/examples/pages/lifecycle-regression.html',

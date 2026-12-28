@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Ribbon Example</title>
+        <link rel="stylesheet" href="/dist/holi.css">
+        <script src="/dist/holi.js"></script>
+        <style>
+            body { font-family: Segoe UI, sans-serif; margin: 0; }
+            #log { margin: 12px; font: 13px monospace; color: #334155; }
+        </style>
+    </head>
+    <body>
+        <ribbon id="demo" collapse-below="640">
+            <ribbon-tab name="home" label="Home">
+                <ribbon-group label="Clipboard">
+                    <ribbon-button command="paste" icon="P" label="Paste" size="large"></ribbon-button>
+                    <ribbon-button command="cut" icon="X" label="Cut"></ribbon-button>
+                    <ribbon-button command="copy" icon="C" label="Copy"></ribbon-button>
+                </ribbon-group>
+                <ribbon-group label="Font">
+                    <ribbon-button command="bold" icon="B" label="Bold" toggle></ribbon-button>
+                    <ribbon-button command="italic" icon="I" label="Italic" toggle></ribbon-button>
+                    <ribbon-separator></ribbon-separator>
+                    <ribbon-split command="align" icon="L" label="Align">
+                        <ribbon-item command="align" value="left" label="Left"></ribbon-item>
+                        <ribbon-item command="align" value="center" label="Center"></ribbon-item>
+                    </ribbon-split>
+                </ribbon-group>
+                <ribbon-group use="editing"></ribbon-group>
+            </ribbon-tab>
+            <ribbon-tab name="insert" label="Insert">
+                <ribbon-group label="Objects">
+                    <ribbon-button command="table" icon="T" label="Table" size="large"></ribbon-button>
+                    <ribbon-button command="image" icon="M" label="Image" size="large"></ribbon-button>
+                </ribbon-group>
+            </ribbon-tab>
+            <ribbon-tab name="table" label="Table Design" contextual>
+                <ribbon-group label="Style">
+                    <ribbon-button command="borders" icon="#" label="Borders" size="large"></ribbon-button>
+                </ribbon-group>
+            </ribbon-tab>
+        </ribbon>
+        <p><button id="ctx">Toggle contextual tab</button></p>
+        <pre id="log"></pre>
+        <script>
+            HoliRibbon.registerGroup('editing', {
+                label: 'Editing',
+                items: [{ command: 'find', icon: '?', label: 'Find', size: 'large' }]
+            });
+            // registered before components hydrate: the ribbon above is created by Holi after this script runs
+            const demo = document.getElementById('demo');
+            const log = document.getElementById('log');
+            demo.addEventListener('ribbon-command', (e) => { log.textContent += e.detail.command + ' = ' + e.detail.value + '\n'; });
+            let shown = false;
+            document.getElementById('ctx').addEventListener('click', () => {
+                shown = !shown;
+                if (shown) demo.ribbon.showTab('table', true); else demo.ribbon.hideTab('table');
+            });
+        </script>
+    </body>
+</html>

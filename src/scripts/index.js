@@ -8,6 +8,7 @@ import { LazyComponentLoader } from './utils/lazy_component_loader.js';
 import { CodeLanguages } from './utils/code_languages.js';
 import './utils/content_provider.js';
 import './utils/state.js';
+import './utils/ribbon_registry.js';
 // The client-side router: documented and used by the navigation example, but not in the bundle until now.
 import './utils/navigation.js';
 
