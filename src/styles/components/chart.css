@@ -35,6 +35,12 @@
     stroke-width: 0.6;
 }
 
+:where(body[theme="default"], body:not([theme])) .holi-chart-grid polygon {
+    fill: none;
+    stroke: var(--chart-grid);
+    stroke-width: 0.6;
+}
+
 :where(body[theme="default"], body:not([theme])) .holi-chart-line {
     fill: none;
     stroke: var(--chart-line);

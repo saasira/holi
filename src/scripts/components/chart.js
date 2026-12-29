@@ -2,7 +2,7 @@ import { Component } from './component.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEFAULT_COLORS = ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#7c3aed', '#14b8a6', '#f97316'];
-const TYPES = ['line', 'bar', 'area', 'pie', 'doughnut', 'scatter'];
+const TYPES = ['line', 'bar', 'barh', 'area', 'pie', 'doughnut', 'scatter', 'radar'];
 const SERIES_TYPES = ['line', 'bar', 'area', 'scatter'];
 const MARGIN = { top: 10, right: 12, bottom: 30, left: 54 };
 const RIGHT_AXIS_MARGIN = 54;
@@ -25,6 +25,9 @@ const HIT_RADIUS = 24;
  * Values may be negative; a bar grows from zero in either direction. `stacked` stacks bar and area series (positives up from zero, negatives down).
  * Without `x` or `series` the first column is x and every other numeric column a series. The older form, one series of `{ label, value }`, still
  * works, and is what pie and doughnut draw (a slice per row). Hovering shows the values; clicking a legend entry hides or shows its series.
+ *
+ * `type="barh"` draws the bars sideways (categories down the left, values along the bottom; `stacked` works the same), and `type="radar"` draws
+ * one polygon per series over a spoke per row, on one value scale (hover or click a point to pick it).
  *
  * Events (on the chart element, bubbling):
  * - `chartpointselect` -- a clicked point, bar or slice: `{ index, item, type, series }`
@@ -288,6 +291,11 @@ class ChartComponent extends Component {
         return this.props.type === 'pie' || this.props.type === 'doughnut';
     }
 
+    /** Sideways bars and radar: drawn by their own methods, picked by the element under the pointer (as a pie is). */
+    isPicked() {
+        return this.props.type === 'barh' || this.props.type === 'radar';
+    }
+
     draw() {
         if (!this.svgEl) return;
         this.svgEl.replaceChildren();
@@ -307,7 +315,11 @@ class ChartComponent extends Component {
         this.svgEl.setAttribute('width', String(width));
         this.svgEl.setAttribute('height', String(height));
         this.svgEl.setAttribute('aria-label', `Chart (${this.props.type})`);
+        this.plot = null;
+        this.pie = null;
         if (this.isPie()) this.drawPie(width, height);
+        else if (this.props.type === 'barh') this.drawHBars(width, height);
+        else if (this.props.type === 'radar') this.drawRadar(width, height);
         else this.drawCartesian(width, height);
     }
 
@@ -554,6 +566,162 @@ class ChartComponent extends Component {
         });
     }
 
+    /** Bars drawn sideways: a band per row down the left, values along the bottom. */
+    drawHBars(width, height) {
+        const visible = this.visibleSeries();
+        const longest = this.categories.reduce((m, c) => Math.max(m, Math.min(c.length, 14)), 1);
+        const left = Math.min(120, Math.max(36, (longest * 6.4) + 12));
+        const xTitle = !!this.props.xTitle;
+        const plot = { x: left, y: MARGIN.top, w: width - left - MARGIN.right - 6, h: height - MARGIN.top - MARGIN.bottom - (xTitle ? TITLE_ROOM : 0) };
+        this.hplot = plot;
+        const stacked = this.props.stacked;
+        const n = this.rows.length;
+        const pos = new Array(n).fill(0);
+        const neg = new Array(n).fill(0);
+        const spans = {};
+        let min = 0;
+        let max = 0;
+        visible.forEach((s) => {
+            spans[s.key] = this.values[s.key].map((v, i) => {
+                if (v == null) return null;
+                let span = { from: 0, to: v };
+                if (stacked) {
+                    if (v >= 0) { span = { from: pos[i], to: pos[i] + v }; pos[i] += v; }
+                    else { span = { from: neg[i], to: neg[i] + v }; neg[i] += v; }
+                }
+                min = Math.min(min, span.from, span.to);
+                max = Math.max(max, span.from, span.to);
+                return span;
+            });
+        });
+        const scale = ChartComponent.niceScale(min, max, Math.max(2, Math.floor(plot.w / 70)));
+        const xOf = (v) => plot.x + (((v - scale.lo) / (scale.hi - scale.lo)) * plot.w);
+        const band = plot.h / Math.max(1, n);
+        this.hband = band;
+
+        const grid = this.svgNode('g', { class: 'holi-chart-grid' });
+        const axisX = this.svgNode('g', { class: 'holi-chart-axis-x' });
+        scale.ticks.forEach((v) => {
+            const x = xOf(v);
+            grid.appendChild(this.svgNode('line', { x1: x, y1: plot.y, x2: x, y2: plot.y + plot.h, class: v === 0 ? 'holi-chart-zero' : null }));
+            const t = this.svgNode('text', { x, y: plot.y + plot.h + 15, 'text-anchor': 'middle' });
+            t.textContent = ChartComponent.formatNumber(v);
+            axisX.appendChild(t);
+        });
+        this.svgEl.append(grid, axisX);
+        const axisY = this.svgNode('g', { class: 'holi-chart-axis-y' });
+        const fit = Math.max(1, Math.floor(plot.h / 16));
+        const stride = Math.ceil(n / fit);
+        this.categories.forEach((c, i) => {
+            if (i % stride !== 0) return;
+            const t = this.svgNode('text', { x: plot.x - 6, y: plot.y + (band * (i + 0.5)) + 4, 'text-anchor': 'end' });
+            t.textContent = c.length > 14 ? `${c.slice(0, 13)}…` : c;
+            axisY.appendChild(t);
+        });
+        this.svgEl.appendChild(axisY);
+        if (xTitle) {
+            const titles = this.svgNode('g', { class: 'holi-chart-axis-title' });
+            const t = this.svgNode('text', { x: plot.x + (plot.w / 2), y: height - 3, 'text-anchor': 'middle' });
+            t.textContent = this.props.xTitle;
+            titles.appendChild(t);
+            this.svgEl.appendChild(titles);
+        }
+
+        const layer = this.svgNode('g', { class: 'holi-chart-series' });
+        const group = band * 0.8;
+        const each = stacked ? group : group / Math.max(1, visible.length);
+        visible.forEach((s, k) => {
+            spans[s.key].forEach((span, i) => {
+                if (!span) return;
+                const a = xOf(span.from);
+                const b = xOf(span.to);
+                layer.appendChild(this.svgNode('rect', {
+                    x: Math.min(a, b),
+                    y: plot.y + (band * i) + ((band - group) / 2) + (stacked ? 0 : each * k),
+                    width: Math.max(1, Math.abs(b - a)),
+                    height: Math.max(1, each - (each > 6 && !stacked ? 1 : 0)),
+                    rx: 1.5,
+                    fill: s.color,
+                    class: 'holi-chart-bar',
+                    'data-point-index': i,
+                    'data-series': s.key
+                }));
+            });
+        });
+        this.svgEl.appendChild(layer);
+    }
+
+    /** One spoke per row, one polygon per series, all on one scale (zero, or the lowest value, at the centre). */
+    drawRadar(width, height) {
+        const visible = this.visibleSeries();
+        const n = this.rows.length;
+        let min = 0;
+        let max = -Infinity;
+        visible.forEach((s) => this.values[s.key].forEach((v) => {
+            if (v == null) return;
+            min = Math.min(min, v);
+            max = Math.max(max, v);
+        }));
+        const scale = ChartComponent.niceScale(min, max, 5);
+        const cx = width / 2;
+        const cy = height / 2 + 4;
+        const r = Math.max(30, Math.min(width / 2 - 56, height / 2 - 24));
+        const angle = (i) => (-Math.PI / 2) + ((i / Math.max(1, n)) * Math.PI * 2);
+        const rad = (v) => ((Math.max(scale.lo, v == null ? scale.lo : v) - scale.lo) / (scale.hi - scale.lo)) * r;
+        const pt = (i, radius) => `${cx + (radius * Math.cos(angle(i)))} ${cy + (radius * Math.sin(angle(i)))}`;
+        this.radar = { cx, cy, r, scale };
+
+        const grid = this.svgNode('g', { class: 'holi-chart-grid' });
+        scale.ticks.slice(1).forEach((v) => {
+            const ring = [];
+            for (let i = 0; i < n; i += 1) ring.push(pt(i, rad(v)));
+            grid.appendChild(this.svgNode('polygon', { points: ring.join(' ') }));
+        });
+        for (let i = 0; i < n; i += 1) {
+            grid.appendChild(this.svgNode('line', { x1: cx, y1: cy, x2: cx + (r * Math.cos(angle(i))), y2: cy + (r * Math.sin(angle(i))) }));
+        }
+        this.svgEl.appendChild(grid);
+
+        const labels = this.svgNode('g', { class: 'holi-chart-axis-x' });
+        this.categories.forEach((c, i) => {
+            const a = angle(i);
+            const cos = Math.cos(a);
+            const t = this.svgNode('text', {
+                x: cx + ((r + 10) * cos),
+                y: cy + ((r + 10) * Math.sin(a)) + 4 - (Math.sin(a) < -0.9 ? 9 : 0),   // the top label clears the outer ring's value
+                'text-anchor': Math.abs(cos) < 0.2 ? 'middle' : (cos > 0 ? 'start' : 'end')
+            });
+            t.textContent = c.length > 12 ? `${c.slice(0, 11)}…` : c;
+            labels.appendChild(t);
+        });
+        scale.ticks.slice(1).forEach((v) => {
+            const t = this.svgNode('text', { x: cx + 3, y: cy - rad(v) - 2, 'text-anchor': 'start' });
+            t.textContent = ChartComponent.formatNumber(v);
+            labels.appendChild(t);
+        });
+        this.svgEl.appendChild(labels);
+
+        const layer = this.svgNode('g', { class: 'holi-chart-series' });
+        visible.forEach((s) => {
+            const points = this.values[s.key].map((v, i) => pt(i, rad(v)));
+            const area = this.svgNode('path', { d: `M ${points.join(' L ')} Z`, class: 'holi-chart-area' });
+            area.style.fill = s.color;
+            layer.appendChild(area);
+            const line = this.svgNode('path', { d: `M ${points.join(' L ')} Z`, class: 'holi-chart-line' });
+            line.style.stroke = s.color;
+            layer.appendChild(line);
+            this.values[s.key].forEach((v, i) => {
+                if (v == null) return;
+                const a = angle(i);
+                layer.appendChild(this.svgNode('circle', {
+                    cx: cx + (rad(v) * Math.cos(a)), cy: cy + (rad(v) * Math.sin(a)), r: 3, fill: s.color, class: 'holi-chart-dot',
+                    'data-point-index': i, 'data-series': s.key
+                }));
+            });
+        });
+        this.svgEl.appendChild(layer);
+    }
+
     pieSlices() {
         const series = this.series[0];
         const colors = this.palette();
@@ -628,8 +796,23 @@ class ChartComponent extends Component {
     }
 
     pointerMove(event) {
-        if (this.svgEl.hidden || (!this.plot && !this.pie)) return;
+        if (this.svgEl.hidden) return;
         const p = this.localPoint(event);
+        if (this.isPicked()) {
+            const target = event.target?.closest?.('[data-point-index]');
+            const index = target ? Number(target.getAttribute('data-point-index')) : -1;
+            if (!target || index < 0 || index >= this.rows.length) {
+                this.clearHover();
+                return;
+            }
+            const key = target.getAttribute('data-series');
+            const shown = this.props.type === 'barh' ? this.visibleSeries() : this.visibleSeries().filter((s) => s.key === key);
+            this.hover = { index, key };
+            this.showTooltip(this.categories[index], shown.filter((s) => this.values[s.key][index] != null)
+                .map((s) => ({ label: s.label, value: ChartComponent.formatFull(this.values[s.key][index]), color: s.color })), p.x);
+            return;
+        }
+        if (!this.plot && !this.pie) return;
         if (this.isPie()) {
             const target = event.target?.closest?.('[data-point-index]');
             if (!target || !this.pie) {

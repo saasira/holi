@@ -91,7 +91,7 @@ const sourceChecks = [
     },
     {
         file: 'src/examples/pages/chart-series.html',
-        patterns: ['<chart', 'series=', 'chartpointselect', 'toggle-series']
+        patterns: ['<chart', 'series=', 'chartpointselect', 'toggle-series', 'type="barh"', 'type="radar"']
     },
     {
         file: 'src/examples/pages/dashboardgrid.html',

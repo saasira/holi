@@ -51,6 +51,18 @@
             </section>
 
             <section>
+                <h2>Bars sideways (type="barh"), two series</h2>
+                <chart id="barh" type="barh" x="region" height="240" x-title="Sales"
+                       data='[{"region":"North","y2025":120,"y2026":150},{"region":"South","y2025":90,"y2026":70},{"region":"East","y2025":60,"y2026":95},{"region":"West","y2025":-20,"y2026":40}]'></chart>
+            </section>
+
+            <section>
+                <h2>Radar (type="radar"), two series</h2>
+                <chart id="radar" type="radar" x="skill" height="280"
+                       data='[{"skill":"Speed","a":8,"b":5},{"skill":"Power","a":6,"b":9},{"skill":"Range","a":7,"b":4},{"skill":"Armour","a":3,"b":8},{"skill":"Stealth","a":9,"b":2}]'></chart>
+            </section>
+
+            <section>
                 <h2>The older form: one series of label and value</h2>
                 <chart id="legacy" type="bar" height="220"
                        data='[{"label":"Jan","value":28},{"label":"Feb","value":39},{"label":"Mar","value":33}]'></chart>
